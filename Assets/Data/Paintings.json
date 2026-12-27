@@ -1,0 +1,136 @@
+{
+  "paintings": [
+    {
+      "id": "beauty",
+      "title": "見返り美人図",
+      "artist": "菱川師宣",
+      "year": "17世紀",
+      "image": "Assets/Paintings/beauty.png",
+      "frame": "black",
+      "wallX": 20,
+      "wallY": 52,
+      "source": "https://commons.wikimedia.org/wiki/File:Beauty_looking_back.jpg"
+    },
+    {
+      "id": "redfuji",
+      "title": "凱風快晴",
+      "artist": "葛飾北斎",
+      "year": "1831年頃",
+      "image": "Assets/Paintings/redfuji.png",
+      "frame": "walnut",
+      "wallX": 60,
+      "wallY": 52,
+      "source": "https://commons.wikimedia.org/wiki/File:Red_Fuji_southern_wind_clear_morning.jpg"
+    },
+    {
+      "id": "starry",
+      "title": "星月夜",
+      "artist": "フィンセント・ファン・ゴッホ",
+      "year": "1889年",
+      "image": "Assets/Paintings/starry.png",
+      "frame": "oak",
+      "wallX": 134,
+      "wallY": 52,
+      "source": "https://commons.wikimedia.org/wiki/File:Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg"
+    },
+    {
+      "id": "mona",
+      "title": "モナ・リザ",
+      "artist": "レオナルド・ダ・ヴィンチ",
+      "year": "1503年頃",
+      "image": "Assets/Paintings/mona.png",
+      "frame": "walnut",
+      "wallX": 228,
+      "wallY": 52,
+      "source": "https://commons.wikimedia.org/wiki/File:Mona_Lisa%2C_by_Leonardo_da_Vinci%2C_from_C2RMF_retouched.jpg"
+    },
+    {
+      "id": "sunflowers",
+      "title": "ひまわり",
+      "artist": "フィンセント・ファン・ゴッホ",
+      "year": "1888年",
+      "image": "Assets/Paintings/sunflowers.png",
+      "frame": "oak",
+      "wallX": 276,
+      "wallY": 52,
+      "source": "https://commons.wikimedia.org/wiki/File:Vincent_Willem_van_Gogh_127.jpg"
+    },
+    {
+      "id": "hare",
+      "title": "野うさぎ",
+      "artist": "アルブレヒト・デューラー",
+      "year": "1502年",
+      "image": "Assets/Paintings/hare.png",
+      "frame": "walnut",
+      "wallX": 342,
+      "wallY": 52,
+      "source": "https://commons.wikimedia.org/wiki/File:Albrecht_D%C3%BCrer_-_Hare%2C_1502_-_Google_Art_Project.jpg"
+    },
+    {
+      "id": "pearl",
+      "title": "真珠の耳飾りの少女",
+      "artist": "ヨハネス・フェルメール",
+      "year": "1665年頃",
+      "image": "Assets/Paintings/pearl.png",
+      "frame": "black",
+      "wallX": 14,
+      "wallY": 140,
+      "source": "https://commons.wikimedia.org/wiki/File:1665_Girl_with_a_Pearl_Earring.jpg"
+    },
+    {
+      "id": "goldfinch",
+      "title": "ごしきひわ",
+      "artist": "カレル・ファブリティウス",
+      "year": "1654年",
+      "image": "Assets/Paintings/goldfinch.png",
+      "frame": "walnut",
+      "wallX": 80,
+      "wallY": 140,
+      "source": "https://commons.wikimedia.org/wiki/File:Fabritius-vink.jpg"
+    },
+    {
+      "id": "wave",
+      "title": "神奈川沖浪裏",
+      "artist": "葛飾北斎",
+      "year": "1831年頃",
+      "image": "Assets/Paintings/wave.png",
+      "frame": "black",
+      "wallX": 112,
+      "wallY": 140,
+      "source": "https://commons.wikimedia.org/wiki/File:Tsunami_by_hokusai_19th_century.jpg"
+    },
+    {
+      "id": "scream",
+      "title": "叫び",
+      "artist": "エドヴァルド・ムンク",
+      "year": "1893年",
+      "image": "Assets/Paintings/scream.png",
+      "frame": "oak",
+      "wallX": 203,
+      "wallY": 140,
+      "source": "https://commons.wikimedia.org/wiki/File:Edvard_Munch%2C_1893%2C_The_Scream%2C_oil%2C_tempera_and_pastel_on_cardboard%2C_91_x_73_cm%2C_National_Gallery_of_Norway.jpg"
+    },
+    {
+      "id": "milkmaid",
+      "title": "牛乳を注ぐ女",
+      "artist": "ヨハネス・フェルメール",
+      "year": "1658年頃",
+      "image": "Assets/Paintings/milkmaid.png",
+      "frame": "walnut",
+      "wallX": 252,
+      "wallY": 140,
+      "source": "https://commons.wikimedia.org/wiki/File:Johannes_Vermeer_-_Het_melkmeisje_-_Google_Art_Project.jpg"
+    },
+    {
+      "id": "sunrise",
+      "title": "印象・日の出",
+      "artist": "クロード・モネ",
+      "year": "1872年",
+      "image": "Assets/Paintings/sunrise.png",
+      "frame": "oak",
+      "wallX": 304,
+      "wallY": 140,
+      "source": "https://commons.wikimedia.org/wiki/File:Monet_-_Impression%2C_Sunrise.jpg"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+# ビルド生成物
+.build/
+bin/
+bin-int/
+packages/
+
+# 実行時に作られるもの
+Logs/
+Cache/
+
+# 縮小前の原画（出典は Assets/Data/Paintings.json）
+Tools/originals/
+__pycache__/

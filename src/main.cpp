@@ -1,0 +1,132 @@
+#include "Platform/TrayMenu.hpp"
+#include "Scene/AtelierScene.hpp"
+
+#include <Tsukino/Core/IO/FileSystem.hpp>
+#include <Tsukino/Core/Input/InputSystem.hpp>
+#include <Tsukino/Core/Log.hpp>
+#include <Tsukino/Core/Window.hpp>
+#include <Tsukino/Core/WindowsLean.hpp>
+#include <Tsukino/EngineIntegration/EngineAPI.hpp>
+#include <Tsukino/EngineIntegration/EngineContext.hpp>
+#include <Tsukino/EngineIntegration/EngineIntegration.hpp>
+
+#include <SDL3/SDL_hints.h>
+#include <SDL3/SDL_main.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <string>
+#include <thread>
+
+using Tsukino::Core::Window;
+
+namespace {
+    // 確認用の引数。普段は何も付けずに起動する
+    struct Options {
+        int         frames = 0;    // この回数だけ回して終わる（0 なら終わらない）
+        int         clicks = 0;    // 起動した直後に、この回数だけ塗る
+        bool        wall   = false;
+        std::string saveDir;    // 保存先を変える（普段の進み具合を汚さない）
+    };
+
+    Options Parse(int argc, char* argv[]) {
+        Options options;
+        for(int i = 1; i < argc; ++i) {
+            const std::string argument = argv[i];
+            const auto        value    = [&](const char* name) { return argument.substr(std::string(name).size()); };
+            if(argument.starts_with("--frames="))
+                options.frames = std::atoi(value("--frames=").c_str());
+            else if(argument.starts_with("--clicks="))
+                options.clicks = std::atoi(value("--clicks=").c_str());
+            else if(argument.starts_with("--save-dir="))
+                options.saveDir = value("--save-dir=") + "/";
+            else if(argument == "--wall")
+                options.wall = true;
+        }
+        return options;
+    }
+}    // namespace
+
+int main(int argc, char* argv[]) {
+    Options options = Parse(argc, argv);
+
+    // ショートカットなど別の場所から起動しても、Assets を見つけられるようにする（Debug では何も変わらない）
+    std::error_code error;
+    if(!options.saveDir.empty())
+        options.saveDir = Tsukino::Core::Path(std::filesystem::absolute(Tsukino::Core::Path(options.saveDir).ToStdPath(), error)).string() + "/";
+    std::filesystem::current_path(Tsukino::IO::FileSystem::GetAssetRootPath().ToStdPath(), error);
+
+    // 2つ動くと、同じ保存ファイルを取り合い、1回のクリックで両方が塗られる
+    const std::string mutexName = "IdleAtelier" + std::to_string(std::hash<std::string>{}(options.saveDir));
+    const HANDLE      mutex     = CreateMutexA(nullptr, TRUE, mutexName.c_str());
+    if(GetLastError() == ERROR_ALREADY_EXISTS)
+        return EXIT_SUCCESS;
+
+    const std::string saveDir =
+        options.saveDir.empty() ? Tsukino::IO::FileSystem::GetUserDataPath("Tsukino", "IdleAtelier").string() + "/" : options.saveDir;
+    Tsukino::Core::Log::SetLogFile(options.saveDir.empty() ? saveDir + "IdleAtelier.log" : "Logs/IdleAtelier.log");
+
+    // 額縁が前面に無くても、最初のクリックから受け取る
+    SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
+
+    Tsukino::EngineIntegration::EngineIntegration engine;
+    if(!engine.Initialize(200, 200, "IdleAtelier", Window::WindowStyle::Popup))
+        return EXIT_FAILURE;
+    Window& window = *engine.GetContext().window;
+    window.SetTaskbarVisible(false);
+
+    Tsukino::EngineIntegration::EngineAPI api(engine.GetContext());
+    auto                                  owned = std::make_unique<AtelierScene>(saveDir + "save.json");
+    AtelierScene&                         scene = *owned;
+    api.ChangeScene(std::move(owned));
+    for(int i = 0; i < 3 && !scene.IsReady(); ++i) {
+        if(!api.ProcessMessages())
+            return EXIT_FAILURE;
+        api.Update(0.0f);
+        api.Render();
+    }
+
+    for(int i = 0; i < options.clicks; ++i) scene.OnClickAnywhere();
+    if(options.wall)
+        scene.OpenWall();
+    window.SetGlobalMouseCallback([&scene](Tsukino::Input::KeyCode button, bool pressed) {
+        if(button == Tsukino::Input::KeyCode::LButton && pressed)
+            scene.OnClickAnywhere();
+    });
+
+    TrayMenu tray;
+    tray.onGallery = [&scene] { scene.OpenWall(); };
+    tray.onTopmost = [&scene](bool topmost) { scene.SetTopmost(topmost); };
+    tray.onQuit    = [&window] { window.RequestClose(); };
+    tray.Create(PixelArt::FramedCanvas(10, 10, "oak"), scene.IsTopmost());
+
+    auto last = std::chrono::steady_clock::now();
+    for(int frame = 0; (options.frames == 0 || frame < options.frames) && api.ProcessMessages(); ++frame) {
+        const auto  now       = std::chrono::steady_clock::now();
+        const float deltaTime = std::min(std::chrono::duration<float>(now - last).count(), 1.0f / 15.0f);
+        last                  = now;
+
+        const bool changed = scene.Tick(deltaTime);
+        if(scene.TakeBoundsChanged() && !api.ProcessMessages())
+            break;
+
+        // 絵が変わったときだけ描く。入力の「押した瞬間」は Update で次へ進むので、描かなくても進めておく
+        if(changed) {
+            api.Update(deltaTime);
+            api.Render();
+        } else {
+            engine.GetContext().inputSystem->Update();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(scene.IsDragging() ? 8 : 33));
+    }
+
+    window.SetGlobalMouseCallback(nullptr);
+    scene.Save();
+    ReleaseMutex(mutex);
+    CloseHandle(mutex);
+    return EXIT_SUCCESS;
+}
