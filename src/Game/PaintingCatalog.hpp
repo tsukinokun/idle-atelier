@@ -14,6 +14,7 @@ struct Painting {
     std::string year;
     std::string image;     // 縮小済みの PNG。1画素が1クリック
     std::string frame;     // 額縁の種類（oak / walnut / black）
+    int         room = 1;     // 掛ける部屋。1 から数える
     int         wallX = 0;    // コレクションの壁での、額縁の左端
     int         wallY = 0;    // 同じく、額縁の中心の高さ
     std::string source;    // 原画の出典
@@ -26,6 +27,7 @@ void load(Archive& archive, Painting& painting) {
             cereal::make_nvp("year", painting.year),
             cereal::make_nvp("image", painting.image),
             cereal::make_nvp("frame", painting.frame),
+            cereal::make_nvp("room", painting.room),
             cereal::make_nvp("wallX", painting.wallX),
             cereal::make_nvp("wallY", painting.wallY),
             cereal::make_nvp("source", painting.source));

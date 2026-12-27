@@ -29,7 +29,7 @@ namespace {
     struct Options {
         int         frames = 0;    // この回数だけ回して終わる（0 なら終わらない）
         int         clicks = 0;    // 起動した直後に、この回数だけ塗る
-        bool        wall   = false;
+        int         room   = 0;    // 起動した直後に、この部屋の壁を開く
         std::string saveDir;    // 保存先を変える（普段の進み具合を汚さない）
     };
 
@@ -44,8 +44,8 @@ namespace {
                 options.clicks = std::atoi(value("--clicks=").c_str());
             else if(argument.starts_with("--save-dir="))
                 options.saveDir = value("--save-dir=") + "/";
-            else if(argument == "--wall")
-                options.wall = true;
+            else if(argument.starts_with("--room="))
+                options.room = std::atoi(value("--room=").c_str());
         }
         return options;
     }
@@ -90,13 +90,16 @@ int main(int argc, char* argv[]) {
         api.Render();
     }
 
-    for(int i = 0; i < options.clicks; ++i) scene.OnClickAnywhere();
-    if(options.wall)
-        scene.OpenWall();
+    for(int i = 0; i < options.clicks; ++i) scene.OnPressAnywhere();
+    if(options.room > 0)
+        scene.OpenRoom(options.room);
     window.SetGlobalMouseCallback([&scene](Tsukino::Input::KeyCode button, bool pressed) {
         if(button == Tsukino::Input::KeyCode::LButton && pressed)
-            scene.OnClickAnywhere();
+            scene.OnPressAnywhere();
     });
+
+    // キーは押された回数だけを数える。どのキーかはエンジンからも渡されない
+    window.SetGlobalKeyPressCallback([&scene] { scene.OnPressAnywhere(); });
 
     TrayMenu tray;
     tray.onGallery = [&scene] { scene.OpenWall(); };
@@ -125,6 +128,7 @@ int main(int argc, char* argv[]) {
     }
 
     window.SetGlobalMouseCallback(nullptr);
+    window.SetGlobalKeyPressCallback(nullptr);
     scene.Save();
     ReleaseMutex(mutex);
     CloseHandle(mutex);

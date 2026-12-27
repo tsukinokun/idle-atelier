@@ -35,10 +35,11 @@ public:
     // 前回の呼び出しから窓の大きさが変わっていれば true
     bool TakeBoundsChanged();
 
-    // PC のどこかで左ボタンが押された
-    void OnClickAnywhere();
+    // PC のどこかで、左ボタンかキーが押された
+    void OnPressAnywhere();
 
     void OpenWall() { m_requested = View::Wall; }
+    void OpenRoom(int room);
     void SetTopmost(bool topmost);
     void Save();
 
@@ -55,7 +56,8 @@ protected:
 private:
     struct Spot {
         int         x, y, width, height;    // 窓の中のピクセル
-        std::string id;
+        std::string id;          // 絵。部屋を移る文字なら空
+        int         room = 0;    // 移る先の部屋
     };
 
     void StartPainting(const std::string& id, const std::string& progress);
@@ -67,6 +69,7 @@ private:
     void BuildEasel();
     void BuildHung();
     void BuildWall();
+    void AddDoor(const std::string& text, int right, int y, int room);
     void BuildDetail();
 
     void HandlePointer();
@@ -95,6 +98,8 @@ private:
     View                                          m_view      = View::Easel;
     View                                          m_requested = View::Easel;
     std::string                                   m_detailId;
+    int                                           m_room  = 1;    // 壁に出している部屋
+    int                                           m_rooms = 1;    // 部屋の数
     std::vector<Tsukino::ECS::Entity>             m_entities;
     std::vector<Tsukino::Renderer::TextureHandle> m_textures;
     std::vector<Spot>                             m_spots;    // 壁で押せる絵

@@ -52,6 +52,25 @@ namespace {
         return side >= 44 ? 4 : side >= 28 ? 5 : 6;
     }
 
+    // 文字の幅の見積もり（全角を1とする）
+    float TextWidth(const std::string& text) {
+        float width = 0.0f;
+        for(const char c : text) {
+            const auto byte = static_cast<unsigned char>(c);
+            if((byte & 0xC0u) != 0x80u)    // UTF-8 の2バイト目以降は数えない
+                width += byte < 0x80u ? 0.55f : 1.0f;
+        }
+        return width;
+    }
+
+    std::string Credit(const Painting& painting) { return painting.artist + "　" + painting.year; }
+
+    // 長い作品名や作者名は、字を縮めずに札を広げる
+    float CaptionWidth(const Painting& painting, float minimum) {
+        const float text = std::max(TextWidth(painting.title) * 14.0f, TextWidth(Credit(painting)) * 11.0f);
+        return std::clamp(text + kCaptionPadding * 2.0f + 4.0f, minimum, 300.0f);
+    }
+
     // 2026-12-27 → 2026年12月27日
     std::string JapaneseDate(const std::string& date) {
         int year = 0, month = 0, day = 0;
@@ -85,6 +104,8 @@ void AtelierScene::OnInitialize(EngineAPI&) {
         context.window->RequestClose();
         return;
     }
+
+    for(const Painting& painting : m_catalog.Rows()) m_rooms = std::max(m_rooms, painting.room);
 
     m_save = m_file.Load();
     context.window->SetTopmost(m_save.topmost);
@@ -138,7 +159,7 @@ void AtelierScene::StartRandomPainting() {
     m_unsaved = true;
 }
 
-void AtelierScene::OnClickAnywhere() {
+void AtelierScene::OnPressAnywhere() {
     if(!m_ready)
         return;
     const auto pixel = m_session.PaintNext();
@@ -151,6 +172,8 @@ void AtelierScene::OnClickAnywhere() {
         m_save.AddFinished(m_painting->id, Today());
         m_sinceCompletion = 0.0f;
         Save();
+        if(m_view != View::Wall && m_view != View::Detail)
+            m_room = m_painting->room;    // 次に壁を開いたら、掛かったばかりの部屋から見せる
         if(m_view == View::Easel)
             m_requested = View::Hung;
         else if(m_view == View::Wall)
@@ -249,6 +272,14 @@ void AtelierScene::HandlePointer() {
         return;
     }
 
+    if(m_view == View::Wall) {
+        const float wheel = input.GetWheelDelta();
+        if(wheel < 0.0f || input.IsKeyPressed(KeyCode::Right))
+            OpenRoom(m_room + 1);
+        else if(wheel > 0.0f || input.IsKeyPressed(KeyCode::Left))
+            OpenRoom(m_room - 1);
+    }
+
     if(input.IsKeyPressed(KeyCode::LButton)) {
         m_pressed     = true;
         m_dragged     = false;
@@ -294,7 +325,7 @@ void AtelierScene::HandlePointer() {
 void AtelierScene::OnClicked(int x, int y) {
     switch(m_view) {
     case View::Easel:
-        break;    // 塗るのは OnClickAnywhere
+        break;    // 塗るのは OnPressAnywhere
     case View::Hung:
         if(m_sinceCompletion >= kHungGuard) {
             StartRandomPainting();
@@ -305,9 +336,13 @@ void AtelierScene::OnClicked(int x, int y) {
     case View::Wall:
         for(const Spot& spot : m_spots) {
             if(x >= spot.x && y >= spot.y && x < spot.x + spot.width && y < spot.y + spot.height) {
-                m_detailId  = spot.id;
-                m_requested = View::Detail;
-                break;
+                if(spot.id.empty()) {
+                    OpenRoom(spot.room);
+                } else {
+                    m_detailId  = spot.id;
+                    m_requested = View::Detail;
+                }
+                break;    // 部屋を移ると m_spots は作り直されている
             }
         }
         break;
@@ -321,6 +356,17 @@ void AtelierScene::OnClicked(int x, int y) {
 
 int AtelierScene::Scaled(float value) const {
     return static_cast<int>(std::lround(value * GetEngineContext(const_cast<Tsukino::ECS::Scene&>(m_scene)).window->GetDisplayScale()));
+}
+
+void AtelierScene::OpenRoom(int room) {
+    room = std::clamp(room, 1, m_rooms);
+    if(room == m_room && m_view == View::Wall)
+        return;
+    m_room = room;
+    if(m_view == View::Wall)
+        Show(View::Wall);
+    else
+        m_requested = View::Wall;
 }
 
 void AtelierScene::Show(View view) {
@@ -397,7 +443,7 @@ void AtelierScene::BuildHung() {
     const PixelImage image  = FinishedImage(*m_painting);
     const int        pixel  = std::max(1, Scaled(static_cast<float>(EaselPixel(Artwork(*m_painting)))));
     const int        margin = 5;    // 額縁の周りに見せる壁（画素）
-    const int        captionWidth  = Scaled(176);
+    const int        captionWidth  = Scaled(CaptionWidth(*m_painting, 176));
     const int        captionHeight = Scaled(66);
     const int        frameWidth = static_cast<int>(image.width) * pixel, frameHeight = static_cast<int>(image.height) * pixel;
     const int        columns = (std::max(frameWidth, captionWidth) + pixel - 1) / pixel + margin * 2;
@@ -418,6 +464,8 @@ void AtelierScene::BuildWall() {
     AddImage(PixelArt::Plaster(kWallWidth, kWallHeight, kFloorRows), 0, 0, pixel, 0);
 
     for(const Painting& painting : m_catalog.Rows()) {
+        if(painting.room != m_room)
+            continue;
         const PixelImage& art    = Artwork(painting);
         const u32         t      = PixelArt::FrameThickness(art.width, art.height);
         const int         width  = static_cast<int>(art.width + t * 2);
@@ -433,7 +481,20 @@ void AtelierScene::BuildWall() {
     }
 
     const int textY = (kWallHeight - kFloorRows) * pixel + (kFloorRows * pixel - Scaled(13)) / 2 - Scaled(2);
-    AddText("収蔵 " + std::to_string(m_save.finished.size()) + " 点", 10 * pixel, textY, 13, kOnFloor, 0, 2);
+    AddText("第" + std::to_string(m_room) + "室　　収蔵 " + std::to_string(m_save.finished.size()) + " 点", 10 * pixel, textY, 13, kOnFloor, 0, 2);
+    const int right = (kWallWidth - 10) * pixel;
+    if(m_room < m_rooms)
+        AddDoor("次の部屋", right, textY, m_room + 1);
+    if(m_room > 1)
+        AddDoor("前の部屋", right - Scaled(76), textY, m_room - 1);
+}
+
+// 床の右端に置く、隣の部屋へ移る文字。押せる範囲は床の高さいっぱいに広げる
+void AtelierScene::AddDoor(const std::string& text, int right, int y, int room) {
+    const int width  = Scaled(13) * 4;    // 全角4文字
+    const int margin = Scaled(10);
+    AddText(text, right - width, y, 13, kOnFloor, 0, 2);
+    m_spots.push_back({right - width - margin, y - margin, width + margin * 2, Scaled(13) + margin * 2, "", room});
 }
 
 void AtelierScene::BuildDetail() {
@@ -445,7 +506,7 @@ void AtelierScene::BuildDetail() {
     AddImage(PixelArt::Plaster(kWallWidth, kWallHeight, 0), 0, 0, wall, 0);
 
     const PixelImage image         = FinishedImage(*painting);
-    const int        captionWidth  = Scaled(210);
+    const int        captionWidth  = Scaled(CaptionWidth(*painting, 210));
     const int        gap           = Scaled(28);
     const int        pixel         = std::max(1, std::min((bounds.width - captionWidth - gap * 3) / static_cast<int>(image.width),
                                                  bounds.height * 82 / 100 / static_cast<int>(image.height)));
@@ -506,7 +567,7 @@ void AtelierScene::AddCaption(const Painting& painting, const FinishedPainting* 
                                        entt::null,
                                        2));
     AddText(painting.title, x + padding, y + Scaled(8), 14, kInk, inner, 3);
-    AddText(painting.artist + "　" + painting.year, x + padding, y + Scaled(28), 11, kInk, inner, 3);
+    AddText(Credit(painting), x + padding, y + Scaled(28), 11, kInk, inner, 3);
     if(record) {
         std::string note = JapaneseDate(record->firstDate);
         if(record->count > 1)
