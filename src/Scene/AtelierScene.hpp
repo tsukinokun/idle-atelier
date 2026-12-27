@@ -2,15 +2,18 @@
 #include "Game/PaintSession.hpp"
 #include "Game/PaintingCatalog.hpp"
 #include "Game/PixelArt.hpp"
+#include "Game/Reveal.hpp"
 #include "Game/SaveData.hpp"
 
 #include <Tsukino/Core/Window.hpp>
 #include <Tsukino/Engine/Asset/AssetHandle.hpp>
+#include <Tsukino/Engine/Asset/Texture/ImageFile.hpp>
 #include <Tsukino/EngineIntegration/Scene/GameSceneBase.hpp>
 #include <Tsukino/Renderer/GpuHandles.hpp>
 
 #include <hlsl++.h>
 
+#include <array>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -44,7 +47,8 @@ public:
     void Save();
 
     [[nodiscard]] bool IsReady() const { return m_ready; }
-    [[nodiscard]] bool IsDragging() const { return m_pressed; }
+    // なめらかに動いて見えるよう、間を詰めて呼んでほしいとき
+    [[nodiscard]] bool IsMoving() const { return m_pressed || !m_drops.empty() || m_revealing || m_captionAlpha < 1.0f; }
     [[nodiscard]] bool IsTopmost() const { return m_save.topmost; }
 
     void OnUpdate(Tsukino::EngineIntegration::EngineAPI& api, float deltaTime) override;
@@ -60,9 +64,32 @@ private:
         int         room = 0;    // 移る先の部屋
     };
 
+    // 画布に落ちてくる1滴の絵具。落ちるまで、その画素は白いまま
+    struct Drop {
+        u32                                 pixel  = 0;
+        float                               age    = 0.0f;
+        bool                                landed = false;
+        Tsukino::ECS::Entity                paint  = entt::null;    // 落ちるまでは絵具、落ちたあとは濡れた照り
+        Tsukino::ECS::Entity                shadow = entt::null;
+        std::array<Tsukino::ECS::Entity, 3> specks{};    // 飛び散ったしぶき
+    };
+
+    // 作品の札。解説の行数で高さが変わる
+    struct Caption {
+        int                      width  = 0;
+        int                      height = 0;
+        std::vector<std::string> note;
+    };
+
     void StartPainting(const std::string& id, const std::string& progress);
     void StartRandomPainting();
     void PaintPixel(u32 pixel);
+
+    void AddDrop(u32 pixel);
+    void UpdateDrops(float deltaTime);
+    void UpdateReveal(float deltaTime);
+    void SetQuad(Tsukino::ECS::Entity entity, float centerX, float centerY, float size, const hlslpp::float4& color);
+    void SetCaptionAlpha(float alpha);
 
     void Show(View view);
     void Clear();
@@ -76,17 +103,20 @@ private:
     void OnClicked(int x, int y);
     void Resize(int width, int height, bool keepCenter);
 
-    // 完成した姿（額縁つき）の画像
-    PixelImage FinishedImage(const Painting& painting);
+    // 原画のうち、ドット絵にした範囲。width × height に縮める
+    PixelImage        OriginalPart(const Painting& painting, u32 width, u32 height);
     const PixelImage& Artwork(const Painting& painting);
 
     Tsukino::Renderer::TextureHandle AddImage(const PixelImage& image, int x, int y, int pixelSize, int order);
+    Tsukino::Renderer::TextureHandle AddTexture(const PixelImage& image, int x, int y, int width, int height, bool smooth, int order);
     void AddText(const std::string& text, int x, int y, float size, const hlslpp::float4& color, float maxWidth, int order);
-    void AddCaption(const Painting& painting, const FinishedPainting* record, int x, int y, int width);
+    [[nodiscard]] Caption LayoutCaption(const Painting& painting, float minimumWidth) const;
+    void                  AddCaption(const Painting& painting, const Caption& caption, int x, int y);
     [[nodiscard]] int Scaled(float value) const;
 
     PaintingCatalog                             m_catalog;
     std::unordered_map<std::string, PixelImage> m_artworks;    // 縮小済みの絵の画素
+    std::unordered_map<std::string, PixelImage> m_hung;        // 壁に掛ける大きさの原画
     SaveFile                                    m_file;
     SaveData                                    m_save;
     Tsukino::Core::Math::Random                 m_random;
@@ -94,6 +124,21 @@ private:
     const Painting*                  m_painting = nullptr;    // 画架にある絵
     PaintSession                     m_session;
     Tsukino::Renderer::TextureHandle m_canvas;    // 画架の絵のテクスチャ（Easel のときだけ有効）
+
+    int               m_cell = 1;    // 画架の絵の1画素の大きさ（ピクセル）
+    std::vector<Drop> m_drops;
+
+    // 完成した絵が、本物の絵に変わる演出
+    Reveal                           m_reveal;
+    PixelImage                       m_revealImage;
+    Tsukino::Renderer::TextureHandle m_revealTexture;
+    bool                             m_revealPending = false;    // 完成したが、まだ演出を見せていない
+    bool                             m_revealing     = false;
+    float                            m_revealTime    = 0.0f;
+    u32                              m_lastPixel     = 0;    // 最後に塗った画素。波はここから広がる
+
+    std::vector<Tsukino::ECS::Entity> m_caption;               // 演出のあとに現れる札
+    float                             m_captionAlpha = 1.0f;
 
     View                                          m_view      = View::Easel;
     View                                          m_requested = View::Easel;

@@ -29,6 +29,7 @@ namespace {
     struct Options {
         int         frames = 0;    // この回数だけ回して終わる（0 なら終わらない）
         int         clicks = 0;    // 起動した直後に、この回数だけ塗る
+        float       autoPress = 0.0f;    // 1秒にこの回数だけ、押されたことにする
         int         room   = 0;    // 起動した直後に、この部屋の壁を開く
         std::string saveDir;    // 保存先を変える（普段の進み具合を汚さない）
     };
@@ -42,6 +43,8 @@ namespace {
                 options.frames = std::atoi(value("--frames=").c_str());
             else if(argument.starts_with("--clicks="))
                 options.clicks = std::atoi(value("--clicks=").c_str());
+            else if(argument.starts_with("--auto="))
+                options.autoPress = static_cast<float>(std::atof(value("--auto=").c_str()));
             else if(argument.starts_with("--save-dir="))
                 options.saveDir = value("--save-dir=") + "/";
             else if(argument.starts_with("--room="))
@@ -107,11 +110,14 @@ int main(int argc, char* argv[]) {
     tray.onQuit    = [&window] { window.RequestClose(); };
     tray.Create(PixelArt::FramedCanvas(10, 10, "oak"), scene.IsTopmost());
 
-    auto last = std::chrono::steady_clock::now();
+    float presses = 0.0f;    // --auto の端数
+    auto  last    = std::chrono::steady_clock::now();
     for(int frame = 0; (options.frames == 0 || frame < options.frames) && api.ProcessMessages(); ++frame) {
         const auto  now       = std::chrono::steady_clock::now();
         const float deltaTime = std::min(std::chrono::duration<float>(now - last).count(), 1.0f / 15.0f);
         last                  = now;
+
+        for(presses += options.autoPress * deltaTime; presses >= 1.0f; presses -= 1.0f) scene.OnPressAnywhere();
 
         const bool changed = scene.Tick(deltaTime);
         if(scene.TakeBoundsChanged() && !api.ProcessMessages())
@@ -124,7 +130,7 @@ int main(int argc, char* argv[]) {
         } else {
             engine.GetContext().inputSystem->Update();
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(scene.IsDragging() ? 8 : 33));
+        std::this_thread::sleep_for(std::chrono::milliseconds(scene.IsMoving() ? 8 : 33));
     }
 
     window.SetGlobalMouseCallback(nullptr);

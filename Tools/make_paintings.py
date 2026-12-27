@@ -1,8 +1,8 @@
-"""名画の原画を取得し、ゲームで使う小さな PNG と Assets/Data/Paintings.json を作る。
+"""名画の原画を取得し、ゲームで使う小さな PNG・完成後に見せる原画・Assets/Data/Paintings.json を作る。
 
     python Tools/make_paintings.py
 
-原画は Tools/originals/ に置く（リポジトリには入れない）。既にあれば取得し直さない。
+取得した画像は Tools/originals/ に置く（リポジトリには入れない）。既にあれば取得し直さない。
 どれも Wikimedia Commons でパブリックドメインとされている画像の、幅 500px の縮小版。
 """
 import hashlib
@@ -14,6 +14,8 @@ import urllib.request
 from pathlib import Path
 
 from PIL import Image
+
+from captions import CAPTIONS
 
 ROOT = Path(__file__).resolve().parent.parent
 ORIGINALS = ROOT / "Tools" / "originals"
@@ -51,7 +53,7 @@ ROOMS = [
             ("irises", "燕子花図屏風（右隻）", "尾形光琳", "18世紀初め", (48, 20), "walnut", FULL, "Irises screen 2.jpg"),
             ("edobei", "三代目大谷鬼次の奴江戸兵衛", "東洲斎写楽", "1794年", (32, 48), "black", (0.02, 0.015, 0.965, 0.985), "Toshusai Sharaku- Otani Oniji, 1794.jpg"),
             ("plums", "紅白梅図屏風", "尾形光琳", "18世紀初め", (48, 21), "walnut", FULL, "Red and White Plum Blossoms.jpg"),
-            ("rooster", "双鶏図", "伊藤若冲", "18世紀", (33, 48), "black", (0.1, 0.22, 0.9, 0.9), "Itō Jakuchū - Rooster and hen (Colorful Realm of Living Beings).jpg"),
+            ("rooster", "動植綵絵 大鶏雌雄図", "伊藤若冲", "18世紀", (33, 48), "black", (0.1, 0.22, 0.9, 0.9), "Itō Jakuchū - Rooster and hen (Colorful Realm of Living Beings).jpg"),
             ("fifer", "笛を吹く少年", "エドゥアール・マネ", "1866年", (19, 32), "oak", FULL, "Manet, Edouard - Young Flautist, or The Fifer, 1866 (2).jpg"),
         ],
         [
@@ -100,6 +102,16 @@ ROOMS = [
         ],
     ),
 ]
+
+
+# 原画の画像に写り込んだ、絵の外側の余白を落とす（左, 上, 右, 下。0〜1）
+TRIMS = {
+    "starry": (0.015, 0.01, 0.975, 0.985),
+    "shower": (0.02, 0.035, 0.935, 0.985),
+    "edobei": (0.02, 0.015, 0.965, 0.985),
+    "lakeside": (0.01, 0.01, 0.98, 0.98),
+    "jatte": (0.02, 0.03, 0.98, 0.97),
+}
 
 
 def fetch(name: str, path: Path) -> None:
@@ -152,6 +164,7 @@ def layout(row, center):
 
 def main() -> None:
     ORIGINALS.mkdir(parents=True, exist_ok=True)
+    (ROOT / "Assets" / "Originals").mkdir(exist_ok=True)
     rows = []
     placed = ((number, *spot) for number, room in enumerate(ROOMS, 1) for row, center in zip(room, ROW_CENTERS) for spot in layout(row, center))
     for room, (id_, title, artist, year, size, frame, crop, name), x, y in placed:
@@ -159,10 +172,22 @@ def main() -> None:
         if not original.exists():
             fetch(name, original)
         image = f"Assets/Paintings/{id_}.png"
+        full = f"Assets/Originals/{id_}.jpg"
+        trim = TRIMS.get(id_, FULL)
         with Image.open(original) as source:
             shrink(source, crop, size).save(ROOT / image)
+            if trim == FULL and source.format == "JPEG":
+                (ROOT / full).write_bytes(original.read_bytes())    # 圧縮し直して傷めない
+            else:
+                box = [round(value * side) for value, side in zip(trim, source.size * 2)]
+                source.convert("RGB").crop(box).save(ROOT / full, quality=92)
+        # 切り抜きの位置を、余白を落とした原画の中の割合に直す
+        width, height = trim[2] - trim[0], trim[3] - trim[1]
+        inner = [(crop[0] - trim[0]) / width, (crop[1] - trim[1]) / height, (crop[2] - trim[0]) / width, (crop[3] - trim[1]) / height]
+        collection, note = CAPTIONS[id_]
         rows.append({
-            "id": id_, "title": title, "artist": artist, "year": year, "image": image, "frame": frame,
+            "id": id_, "title": title, "artist": artist, "year": year, "collection": collection, "note": note,
+            "image": image, "original": full, "crop": [round(value, 4) for value in inner], "frame": frame,
             "room": room, "wallX": x, "wallY": y,
             "source": "https://commons.wikimedia.org/wiki/File:" + urllib.parse.quote(name.replace(" ", "_")),
         })
