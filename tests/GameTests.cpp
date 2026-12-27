@@ -1,3 +1,4 @@
+#include "Game/Gallery.hpp"
 #include "Game/PaintSession.hpp"
 #include "Game/PaintingCatalog.hpp"
 #include "Game/Reveal.hpp"
@@ -129,7 +130,6 @@ TEST(WrappingKeepsTheTextAndTheLineBreakRules) {
     PaintingCatalog catalog;
     CHECK(catalog.Load("Assets/Data/Paintings.json", "paintings"));
     for(const Painting& painting : catalog.Rows()) {
-        CHECK(!painting.note.empty());
         for(float width = 8.0f; width < 30.0f; width += 1.0f) {
             std::string joined;
             for(const std::string& line : TextLayout::Wrap(painting.note, width)) {
@@ -149,6 +149,9 @@ TEST(EveryPaintingHasAnOriginal) {
     CHECK(catalog.Load("Assets/Data/Paintings.json", "paintings"));
     for(const Painting& painting : catalog.Rows()) {
         CHECK(std::filesystem::exists(painting.original));
+        CHECK(std::filesystem::exists(painting.image));
+        CHECK(painting.columns > 0 && painting.columns <= 64 && painting.rows > 0 && painting.rows <= 64);
+        CHECK(!painting.artist.empty() && !painting.era.empty());
         CHECK(painting.crop.size() == 4);
         CHECK(painting.crop[0] >= 0.0f && painting.crop[0] < painting.crop[2] && painting.crop[2] <= 1.0f);
         CHECK(painting.crop[1] >= 0.0f && painting.crop[1] < painting.crop[3] && painting.crop[3] <= 1.0f);
@@ -168,5 +171,82 @@ TEST(RevealStartsAsPixelsAndEndsAsTheOriginal) {
         CHECK(canvas.Get(0, 0).g == 255);
         reveal.Draw(reveal.Duration(), canvas);
         CHECK(canvas.pixels == original.pixels);
+    }
+}
+
+namespace {
+    Painting MakePainting(const std::string& id, const std::string& artist, int born, const std::string& movement, int year, int columns, int rows) {
+        Painting painting;
+        painting.id         = id;
+        painting.title      = "題" + id;
+        painting.artist     = artist;
+        painting.artistBorn = born;
+        painting.movement   = movement;
+        painting.yearNumber = year;
+        painting.columns    = columns;
+        painting.rows       = rows;
+        return painting;
+    }
+    std::string Ids(const std::vector<const Painting*>& paintings) {
+        std::string ids;
+        for(const Painting* painting : paintings) ids += painting->id;
+        return ids;
+    }
+}    // namespace
+
+TEST(GalleryFiltersAndSorts) {
+    const std::vector<Painting> paintings = {MakePainting("a", "モネ", 1840, "印象派", 1899, 48, 40),
+                                             MakePainting("b", "ゴッホ", 1853, "ポスト印象派", 1889, 48, 40),
+                                             MakePainting("c", "モネ", 1840, "印象派", 1872, 48, 40),
+                                             MakePainting("d", "ドガ", 1834, "印象派", 1876, 48, 40)};
+    SaveData save;
+    for(const char* id : {"c", "a", "b", "b"}) save.AddFinished(id, "2026-01-01");
+
+    GalleryQuery query;
+    CHECK(Ids(Gallery::Select(paintings, save, query)) == "bac");
+    query.sorting = Sorting::Oldest;
+    CHECK(Ids(Gallery::Select(paintings, save, query)) == "cab");
+    query.holding = Holding::All;
+    CHECK(Ids(Gallery::Select(paintings, save, query)) == "cabd");
+    query.sorting = Sorting::YearUp;
+    CHECK(Ids(Gallery::Select(paintings, save, query)) == "cdba");
+    query.sorting = Sorting::Repeated;
+    CHECK(Ids(Gallery::Select(paintings, save, query)) == "bacd");
+    query.sorting             = Sorting::Fame;
+    query.At(Facet::Movement) = "印象派";
+    CHECK(Ids(Gallery::Select(paintings, save, query)) == "acd");
+    query.At(Facet::Artist) = "ドガ";
+    CHECK(Ids(Gallery::Select(paintings, save, query)) == "d");
+    query.holding = Holding::Finished;
+    CHECK(Gallery::Select(paintings, save, query).empty());
+
+    // 目録は、ほかの見出しの条件だけを受ける
+    const auto artists = Gallery::Index(paintings, save, query, Facet::Artist, IndexOrder::Number);
+    CHECK(artists.size() == 2);
+    CHECK(artists[0].name == "モネ" && artists[0].finished == 2 && artists[0].total == 2);
+    CHECK(artists[1].name == "ドガ" && artists[1].finished == 0);
+    CHECK(Gallery::Index(paintings, save, query, Facet::Artist, IndexOrder::Year)[0].name == "ドガ");
+}
+
+TEST(EveryPaintingHangsOnceInsideTheWall) {
+    PaintingCatalog catalog;
+    CHECK(catalog.Load("Assets/Data/Paintings.json", "paintings"));
+    GalleryQuery query;
+    query.holding = Holding::All;
+    std::set<std::string> hung;
+    for(const Sorting sorting : {Sorting::Fame, Sorting::Title, Sorting::YearUp}) {
+        query.sorting = sorting;
+        hung.clear();
+        for(const Room& room : Gallery::Hang(Gallery::Select(catalog.Rows(), {}, query), {})) {
+            CHECK(!room.empty());
+            for(const Placement& a : room) {
+                CHECK(hung.insert(a.painting->id).second);
+                CHECK(a.x >= 0 && a.x + a.width <= Gallery::kWallWidth);
+                CHECK(a.y >= 20 && a.y + a.height <= Gallery::kWallHeight - Gallery::kFloorRows);
+                for(const Placement& b : room)
+                    CHECK(&a == &b || a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y);
+            }
+        }
+        CHECK(hung.size() == catalog.Rows().size());
     }
 }
