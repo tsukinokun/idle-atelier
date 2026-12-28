@@ -22,6 +22,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 
 using Tsukino::Core::Window;
 
@@ -96,7 +97,6 @@ int main(int argc, char* argv[]) {
     if(!engine.Initialize(200, 200, "IdleAtelier", Window::WindowStyle::Popup))
         return EXIT_FAILURE;
     Window& window = *engine.GetContext().window;
-    window.SetTaskbarVisible(false);
 
     Tsukino::EngineIntegration::EngineAPI api(engine.GetContext());
     auto                                  owned = std::make_unique<AtelierScene>(saveDir + "save.json");
@@ -124,16 +124,24 @@ int main(int argc, char* argv[]) {
     // キーは押された回数だけを数える。どのキーかはエンジンからも渡されない
     window.SetGlobalKeyPressCallback([&scene] { scene.OnPressAnywhere(Press::Key); });
 
+    // タスクバーから最小化されていても、メニューで選んだ画面が見えるようにする
+    const HWND hwnd    = static_cast<HWND>(window.GetNativeHandle());
+    const auto restore = [hwnd] {
+        if(IsIconic(hwnd))
+            ShowWindow(hwnd, SW_RESTORE);
+    };
+
     TrayMenu tray;
-    tray.onGallery = [&scene] { scene.OpenWall(); };
-    tray.onRecords  = [&scene] { scene.OpenRecords(); };
-    tray.onSettings = [&scene] { scene.OpenSettings(); };
+    tray.onGallery  = [&scene, restore] { restore(); scene.OpenWall(); };
+    tray.onRecords  = [&scene, restore] { restore(); scene.OpenRecords(); };
+    tray.onSettings = [&scene, restore] { restore(); scene.OpenSettings(); };
     tray.onTopmost = [&scene](bool topmost) { scene.SetTopmost(topmost); };
     tray.onQuit    = [&window] { window.RequestClose(); };
     scene.onTopmostChanged = [&tray](bool topmost) { tray.SetTopmost(topmost); };
     tray.Create(TrayIcon(), scene.IsTopmost());
 
-    float presses = 0.0f;    // --auto の端数
+    float presses   = 0.0f;    // --auto の端数
+    bool  minimized = false;
     auto  last    = std::chrono::steady_clock::now();
     for(int frame = 0; (options.frames == 0 || frame < options.frames) && api.ProcessMessages(); ++frame) {
         const auto  now       = std::chrono::steady_clock::now();
@@ -142,7 +150,9 @@ int main(int argc, char* argv[]) {
 
         for(presses += options.autoPress * deltaTime; presses >= 1.0f; presses -= 1.0f) scene.OnPressAnywhere(Press::Click);
 
-        const bool changed = scene.Tick(deltaTime);
+        // 最小化から戻ったら、その間に変わった大きさで描き直す
+        const bool wasMinimized = std::exchange(minimized, IsIconic(hwnd) != FALSE);
+        const bool changed      = scene.Tick(deltaTime) || (wasMinimized && !minimized);
         if(scene.TakeBoundsChanged() && !api.ProcessMessages())
             break;
 
