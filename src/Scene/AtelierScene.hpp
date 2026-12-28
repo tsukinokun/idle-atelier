@@ -34,6 +34,8 @@ public:
         Wall,      // コレクションの壁
         Index,     // 目録。壁に掛ける絵の選び方と並べ方を決める
         Detail,    // 壁の1点を近くで見る
+        Records,     // 作った絵と押した回数
+        Settings,
     };
 
     explicit AtelierScene(std::string savePath);
@@ -45,9 +47,14 @@ public:
     bool TakeBoundsChanged();
 
     // PC のどこかで、左ボタンかキーが押された
-    void OnPressAnywhere();
+    void OnPressAnywhere(Press press);
+
+    // 「いつも手前に表示」が変わった
+    std::function<void(bool)> onTopmostChanged;
 
     void OpenWall() { m_requested = View::Wall; }
+    void OpenRecords() { m_requested = View::Records; }
+    void OpenSettings() { m_requested = View::Settings; }
     void OpenRoom(int room);
     void SetTopmost(bool topmost);
     void Save();
@@ -122,6 +129,16 @@ private:
     void Choose(Facet facet, const std::string& value);
     void StepDetail(int step);
     void BuildDetail();
+    void BuildRecords();
+    void BuildSettings();
+    // 記録と設定の画面の、壁と見出しと「戻る」
+    void AddPanel(const std::string& title, int height);
+    // 絵の下の「画廊　記録　設定」。left から width の幅を3つに分けて置く
+    void AddMenu(int left, int y, int width, int height, const hlslpp::float4& color);
+    void AddBar(int x, int y, int width, int height, const hlslpp::float4& color);
+    // 絵のある画面。戻るとき、制作中か完成かで行き先が変わる
+    [[nodiscard]] View Home() const { return m_session.IsComplete() ? View::Hung : View::Easel; }
+    [[nodiscard]] Spot* SpotAt(int x, int y);
 
     void HandlePointer();
     void OnClicked(int x, int y);
@@ -182,11 +199,14 @@ private:
     std::vector<Spot>                             m_spots;
     Tsukino::Asset::AssetHandle                   m_font;
 
+    int   m_nextBottom      = 0;    // 完成した画面で、ここより上を押すと次の絵へ進む
     bool  m_ready           = false;
     bool  m_dirty           = true;     // 描き直しが要る
     int   m_framesToDraw    = 0;
     bool  m_unsaved         = false;    // 前回の保存から変わった
     bool  m_boundsChanged   = false;
+    bool  m_recordsChanged  = false;    // 記録の画面を出してから、また押された
+    float m_sinceRecords    = 0.0f;     // 記録の画面を最後に作ってからの秒数
     float m_sinceSave       = 0.0f;
     float m_sinceCompletion = 0.0f;    // 完成してからの秒数
 

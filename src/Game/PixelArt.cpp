@@ -90,6 +90,20 @@ namespace PixelArt {
         return image;
     }
 
+    PixelImage Plate(u32 width, u32 height, const std::string& frame) {
+        PixelImage image(width, height);
+        // 文字を載せるので、額縁より暗く、木目も浅くする
+        const Rgb wood = Shade(WoodColor(frame), frame == "black" ? 0.92f : 0.66f);
+        for(u32 y = 0; y < height; ++y) {
+            for(u32 x = 0; x < width; ++x) {
+                const float grain = (Hash((x + y * 5) / 11, y, 61) - 0.5f) * 0.10f;
+                const float edge  = y == 0 ? 0.60f : y == 1 ? 1.16f : y == height - 1 ? 0.76f : 1.0f;    // 上端は額縁の影
+                image.Set(x, y, Shade(wood, edge + grain));
+            }
+        }
+        return image;
+    }
+
     PixelImage Plaster(u32 width, u32 height, u32 floorRows) {
         PixelImage image(width, height);
         const Rgb  board{92, 78, 64};

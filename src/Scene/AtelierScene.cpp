@@ -1,5 +1,6 @@
 #include "Scene/AtelierScene.hpp"
 #include "Game/TextLayout.hpp"
+#include "Platform/Startup.hpp"
 
 #include <Tsukino/BuiltIn/ECS/Component/FontComponent.hpp>
 #include <Tsukino/BuiltIn/ECS/Component/SpriteComponent.hpp>
@@ -47,6 +48,9 @@ namespace {
     constexpr float kHungGuard      = 1.0f;    // 完成した直後の連打で、次の絵へ進めてしまわないための間（秒）
     constexpr int   kDragThreshold  = 4;       // これより動いたらクリックではなく移動
     constexpr int   kCaptionPadding = 11;
+    constexpr int   kMenuHeight     = 24;      // 絵の下の「画廊　記録　設定」（拡大率100%でのピクセル。以下も同じ）
+    constexpr int   kPanelWidth     = 360;     // 記録と設定の画面
+    constexpr int   kPanelMargin    = 20;
     constexpr int   kSettleFrames   = 3;       // 変わったあとに描く回数
 
     constexpr float kFallTime    = 0.22f;    // 絵具が画布に落ちるまで（秒）
@@ -66,6 +70,7 @@ namespace {
     const hlslpp::float4 kPaper = FromSrgb8(243, 239, 229);
     const hlslpp::float4 kOnWall  = FromSrgb8(106, 96, 84);    // 壁に直に書いた、控えめな文字
     const hlslpp::float4 kOnFloor = FromSrgb8(205, 194, 176);
+    const hlslpp::float4 kOnWood  = FromSrgb8(226, 214, 192);
 
     // 小品も指しやすいよう、小さい絵ほど1画素を少し大きく見せる
     int EaselPixel(const PixelImage& art) {
@@ -97,6 +102,13 @@ namespace {
         return image;
     }
 
+    // 18432 → 18,432
+    std::string Grouped(u32 number) {
+        std::string text = std::to_string(number);
+        for(int i = static_cast<int>(text.size()) - 3; i > 0; i -= 3) text.insert(static_cast<std::size_t>(i), ",");
+        return text;
+    }
+
     std::string Credit(const Painting& painting) { return painting.artist + "　" + painting.year; }
 
     // 2026-12-27 → 2026年12月27日
@@ -105,6 +117,13 @@ namespace {
         if(sscanf_s(date.c_str(), "%d-%d-%d", &year, &month, &day) != 3)
             return date;
         return std::to_string(year) + "年" + std::to_string(month) + "月" + std::to_string(day) + "日";
+    }
+
+    // 2026-12-27 → 12月27日
+    std::string ShortDate(const std::string& date) {
+        const std::string text = JapaneseDate(date);
+        const auto        year = text.find("年");
+        return year == std::string::npos ? text : text.substr(year + std::string("年").size());
     }
 }    // namespace
 
@@ -139,7 +158,7 @@ void AtelierScene::OnInitialize(EngineAPI&) {
         StartRandomPainting();
 
     m_ready     = true;
-    m_requested = m_session.IsComplete() ? View::Hung : View::Easel;
+    m_requested = Home();
     m_sinceCompletion = kHungGuard;
     Show(m_requested);
 }
@@ -167,6 +186,10 @@ void AtelierScene::SetTopmost(bool topmost) {
     m_save.topmost = topmost;
     m_unsaved      = true;
     GetEngineContext(m_scene).window->SetTopmost(topmost);
+    if(onTopmostChanged)
+        onTopmostChanged(topmost);
+    if(m_view == View::Settings)
+        Show(View::Settings);
 }
 
 // ---------------------------------------------------------------- 絵を塗る
@@ -183,15 +206,17 @@ void AtelierScene::StartRandomPainting() {
     m_unsaved = true;
 }
 
-void AtelierScene::OnPressAnywhere() {
-    if(!m_ready)
+void AtelierScene::OnPressAnywhere(Press press) {
+    if(!m_ready || !m_save.settings.Accepts(press))
         return;
+    m_save.records.Add(press, Today());
+    m_unsaved        = true;
+    m_recordsChanged = true;
     const auto pixel = m_session.PaintNext();
     if(!pixel)
         return;
     m_lastPixel = *pixel;
-    m_unsaved   = true;
-    if(m_view == View::Easel && static_cast<int>(m_drops.size()) < kMaxDrops)
+    if(m_view == View::Easel && m_save.settings.drops && static_cast<int>(m_drops.size()) < kMaxDrops)
         AddDrop(*pixel);
     else
         PaintPixel(*pixel);
@@ -200,7 +225,7 @@ void AtelierScene::OnPressAnywhere() {
         m_save.AddFinished(m_painting->id, Today());
         m_sinceCompletion = 0.0f;
         Save();
-        if(m_view == View::Easel || m_view == View::Hung)
+        if(m_view != View::Wall && m_view != View::Index && m_view != View::Detail)
             m_findId = m_painting->id;    // 次に壁を開いたら、掛かったばかりの部屋から見せる
         m_revealPending = true;
         if(m_view == View::Wall)
@@ -363,6 +388,10 @@ bool AtelierScene::Tick(float deltaTime) {
     UpdateLoading();
     if(m_view == View::Easel && m_requested == View::Easel && m_session.IsComplete() && m_drops.empty())
         m_requested = View::Hung;    // 最後の1滴が落ちきってから
+    // 記録を見ている間も、押せば数字が進む
+    m_sinceRecords += deltaTime;
+    if(m_view == View::Records && m_recordsChanged && m_sinceRecords >= 1.0f && !m_pressed)
+        Show(m_requested);
     if(m_requested != m_view)
         Show(m_requested);
 
@@ -386,12 +415,13 @@ void AtelierScene::HandlePointer() {
     Window::GetCursorScreenPosition(&cursorX, &cursorY);
 
     const bool enlarged = m_view == View::Wall || m_view == View::Index || m_view == View::Detail;
-    if(input.IsKeyPressed(KeyCode::RButton) || (enlarged && input.IsKeyPressed(KeyCode::Escape))) {
+    const bool panel    = m_view == View::Records || m_view == View::Settings;
+    if(input.IsKeyPressed(KeyCode::RButton) || ((enlarged || panel) && input.IsKeyPressed(KeyCode::Escape))) {
         // 右クリックで1段戻る。額縁のときは壁を開く
         if(m_view == View::Detail || m_view == View::Index)
             m_requested = View::Wall;
-        else if(m_view == View::Wall)
-            m_requested = m_session.IsComplete() ? View::Hung : View::Easel;
+        else if(m_view == View::Wall || panel)
+            m_requested = Home();
         else
             m_requested = View::Wall;
         m_pressed = false;
@@ -443,9 +473,7 @@ void AtelierScene::HandlePointer() {
     // 押せる絵の上でだけ、カーソルを手にする
     const Window::ScreenRect bounds = context.window->GetBounds();
     const int                x = cursorX - bounds.x, y = cursorY - bounds.y;
-    const bool               hand = std::any_of(m_spots.begin(), m_spots.end(), [&](const Spot& s) {
-        return x >= s.x && y >= s.y && x < s.x + s.width && y < s.y + s.height;
-    });
+    const bool               hand = SpotAt(x, y) != nullptr;
     if(hand != m_handCursor) {
         static SDL_Cursor* s_Hand = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
         SDL_SetCursor(hand ? s_Hand : SDL_GetDefaultCursor());
@@ -453,30 +481,33 @@ void AtelierScene::HandlePointer() {
     }
 }
 
+AtelierScene::Spot* AtelierScene::SpotAt(int x, int y) {
+    const auto found = std::find_if(m_spots.begin(), m_spots.end(), [&](const Spot& s) {
+        return x >= s.x && y >= s.y && x < s.x + s.width && y < s.y + s.height;
+    });
+    return found != m_spots.end() ? &*found : nullptr;
+}
+
 void AtelierScene::OnClicked(int x, int y) {
+    if(const Spot* spot = SpotAt(x, y)) {
+        const auto action = spot->action;    // 呼ぶと m_spots が作り直されることがある
+        action();
+        return;
+    }
     switch(m_view) {
-    case View::Easel:
-        break;    // 塗るのは OnPressAnywhere
     case View::Hung:
-        if(!m_revealing && m_sinceCompletion >= kHungGuard) {
+        // 下の項目を押し損ねたときに、次の絵へ進めてしまわない
+        if(!m_revealing && m_sinceCompletion >= kHungGuard && y < m_nextBottom) {
             StartRandomPainting();
             Save();
             m_requested = View::Easel;
         }
         break;
-    case View::Wall:
-    case View::Index:
     case View::Detail:
-        for(const Spot& spot : m_spots) {
-            if(x >= spot.x && y >= spot.y && x < spot.x + spot.width && y < spot.y + spot.height) {
-                const auto action = spot.action;    // 呼ぶと m_spots が作り直されることがある
-                action();
-                return;
-            }
-        }
-        if(m_view == View::Detail)
-            m_requested = View::Wall;
+        m_requested = View::Wall;
         break;
+    default:
+        break;    // 制作中の絵を塗るのは OnPressAnywhere
     }
 }
 
@@ -515,6 +546,12 @@ void AtelierScene::Show(View view) {
         break;
     case View::Detail:
         BuildDetail();
+        break;
+    case View::Records:
+        BuildRecords();
+        break;
+    case View::Settings:
+        BuildSettings();
         break;
     }
     m_dirty = true;
@@ -572,15 +609,21 @@ void AtelierScene::Resize(int width, int height, bool keepCenter) {
 void AtelierScene::BuildEasel() {
     const PixelImage& art   = Artwork(*m_painting);
     const u32         t     = PixelArt::FrameThickness(art.width, art.height);
-    const int         pixel = std::max(1, Scaled(static_cast<float>(EaselPixel(art))));
+    constexpr int     kSizes[] = {-1, 0, 2};    // 小・中・大で、1画素の大きさに足す分
+    const int         pixel = std::max(1, Scaled(static_cast<float>(EaselPixel(art) + kSizes[m_save.settings.size])));
     PixelImage        image = PixelArt::FramedCanvas(art.width, art.height, m_painting->frame);
     for(u32 i = 0; i < m_session.PixelCount(); ++i) {
         if(m_session.IsPainted(i))
             image.Set(i % art.width + t, i / art.width + t, art.Get(i % art.width, i / art.width));
     }
-    Resize(static_cast<int>(image.width) * pixel, static_cast<int>(image.height) * pixel, false);
+    const int width = static_cast<int>(image.width) * pixel, height = static_cast<int>(image.height) * pixel;
+    const int grain = std::max(1, Scaled(2)), menu = Scaled(kMenuHeight);    // 札の1画素
+    Resize(width, height + menu, false);
     m_cell   = pixel;
     m_canvas = AddImage(image, 0, 0, pixel, 0);
+    const PixelImage plate = PixelArt::Plate(static_cast<u32>((width + grain - 1) / grain), static_cast<u32>((menu + grain - 1) / grain), m_painting->frame);
+    AddImage(plate, 0, height, grain, 0);
+    AddMenu(0, height, width, menu, kOnWood);
 }
 
 void AtelierScene::BuildHung() {
@@ -594,7 +637,8 @@ void AtelierScene::BuildHung() {
     const Caption     caption = LayoutCaption(*m_painting, 236);
     const int         frameWidth = static_cast<int>(frame.width) * pixel, frameHeight = static_cast<int>(frame.height) * pixel;
     const int         columns = (std::max(frameWidth, caption.width) + margin * 2 + grain - 1) / grain;
-    const int         rows    = (frameHeight + caption.height + margin * 3 + grain - 1) / grain;
+    const int         menuY   = frameHeight + caption.height + margin * 2 + Scaled(10);
+    const int         rows    = (menuY + Scaled(kMenuHeight + 8) + grain - 1) / grain;
 
     Resize(columns * grain, rows * grain, false);
     AddImage(PixelArt::Plaster(static_cast<u32>(columns), static_cast<u32>(rows), 0), 0, 0, grain, 0);
@@ -616,6 +660,8 @@ void AtelierScene::BuildHung() {
     AddCaption(*m_painting, caption, margin, frameHeight + margin * 2);
     if(m_revealPending)
         SetCaptionAlpha(0.0f);
+    m_nextBottom = menuY - Scaled(10);
+    AddMenu(margin - Scaled(12), menuY, Scaled(140), Scaled(kMenuHeight), kOnWall);
 }
 
 void AtelierScene::BuildWall() {
@@ -933,6 +979,144 @@ void AtelierScene::BuildDetail() {
     if(!painting->movement.empty())
         link(painting->movement + "の部屋へ", Facet::Movement);
     link(painting->artist + "の部屋へ", Facet::Artist);
+}
+
+// ---------------------------------------------------------------- 絵の下の項目と、記録・設定
+
+void AtelierScene::AddBar(int x, int y, int width, int height, const hlslpp::float4& color) {
+    m_entities.push_back(CreateUIPanel(m_scene, hlslpp::float2(static_cast<float>(x), static_cast<float>(y)),
+                                       hlslpp::float2(static_cast<float>(width), static_cast<float>(height)), color, entt::null, 3));
+}
+
+void AtelierScene::AddMenu(int left, int y, int width, int height, const hlslpp::float4& color) {
+    constexpr std::array<std::pair<const char*, View>, 3> kItems = {{{"画廊", View::Wall}, {"記録", View::Records}, {"設定", View::Settings}}};
+    const int size = Scaled(11);
+    for(int i = 0; i < 3; ++i) {
+        const int  x = left + width * i / 3, right = left + width * (i + 1) / 3;
+        const View view = kItems[static_cast<std::size_t>(i)].second;
+        AddText(kItems[static_cast<std::size_t>(i)].first, x + (right - x - size * 2) / 2, y + (height - size) / 2 - Scaled(2), 11, color, 0, 4);
+        m_spots.push_back({x, y, right - x, height, [this, view] { m_requested = view; }});
+    }
+}
+
+void AtelierScene::AddPanel(const std::string& title, int height) {
+    const int grain   = std::max(1, Scaled(4));
+    const int columns = (Scaled(kPanelWidth) + grain - 1) / grain, rows = (height + grain - 1) / grain;
+    Resize(columns * grain, rows * grain, false);
+    AddImage(PixelArt::Plaster(static_cast<u32>(columns), static_cast<u32>(rows), 0), 0, 0, grain, 0);
+    AddText(title, Scaled(kPanelMargin), Scaled(16), 15, kInk, 0, 3);
+    AddLink("戻る", Scaled(kPanelWidth - kPanelMargin) - Scaled(12) * 2, Scaled(18), 12, kOnWall, 0, [this] { m_requested = Home(); });
+}
+
+void AtelierScene::BuildSettings() {
+    struct Choice {
+        const char*           text;
+        bool                  chosen;
+        std::function<void()> action;
+    };
+    const auto row = [this](int& y, const char* name, const std::vector<Choice>& choices) {
+        AddText(name, Scaled(kPanelMargin), y, 12, kInk, 0, 3);
+        int x = Scaled(kPanelWidth - kPanelMargin);
+        for(auto choice = choices.rbegin(); choice != choices.rend(); ++choice) {
+            const int length = static_cast<int>(std::ceil(TextLayout::Width(choice->text) * static_cast<float>(Scaled(12))));
+            x -= length;
+            AddLink(choice->text, x, y, 12, choice->chosen ? kInk : kOnWall, 0, [this, action = choice->action] {
+                action();
+                Save();
+                Show(View::Settings);
+            });
+            if(choice->chosen)
+                AddBar(x, y + Scaled(18), length, std::max(1, Scaled(1)), kInk);
+            x -= Scaled(16);
+        }
+        y += Scaled(32);
+    };
+
+    AddPanel("設定", Scaled(222));
+    Settings&  settings = m_save.settings;
+    const bool startup  = Startup::IsEnabled();
+    int        y        = Scaled(56);
+    row(y, "いつも手前に表示", {{"する", m_save.topmost, [this] { SetTopmost(true); }}, {"しない", !m_save.topmost, [this] { SetTopmost(false); }}});
+    const auto paintBy = [&settings](const char* text, PaintBy value) { return Choice{text, settings.paintBy == value, [&settings, value] { settings.paintBy = value; }}; };
+    row(y, "塗る操作", {paintBy("両方", PaintBy::Both), paintBy("クリック", PaintBy::Click), paintBy("キー", PaintBy::Key)});
+    const auto size = [&settings](const char* text, int value) { return Choice{text, settings.size == value, [&settings, value] { settings.size = value; }}; };
+    row(y, "制作中の絵の大きさ", {size("小", 0), size("中", 1), size("大", 2)});
+    row(y, "絵具が落ちる演出", {{"見せる", settings.drops, [&settings] { settings.drops = true; }}, {"省く", !settings.drops, [&settings] { settings.drops = false; }}});
+    row(y, "Windows と一緒に起動", {{"する", startup, [] { Startup::SetEnabled(true); }}, {"しない", !startup, [] { Startup::SetEnabled(false); }}});
+}
+
+void AtelierScene::BuildRecords() {
+    constexpr int kDays = 14, kLatest = 5;
+    m_recordsChanged = false;
+    m_sinceRecords   = 0.0f;
+
+    const Records& records = m_save.records;
+    const auto     latest  = m_save.Latest(kLatest);
+    const int      left = Scaled(kPanelMargin), value = Scaled(104), right = Scaled(kPanelWidth - kPanelMargin);
+    AddPanel("記録", Scaled(272.0f + 22.0f * static_cast<float>(std::max<std::size_t>(1, latest.size()))));
+
+    const auto label = [&](const char* text, int y) { AddText(text, left, y + Scaled(1), 11, kFaint, 0, 3); };
+    // 数字は濃く、内訳は薄く、同じ行に並べる
+    const auto line = [&](const char* name, const std::string& number, const std::string& detail, int y) {
+        label(name, y);
+        AddText(number, value, y, 13, kInk, 0, 3);
+        const int x = value + std::max(Scaled(66), static_cast<int>(TextLayout::Width(number) * static_cast<float>(Scaled(13))) + Scaled(14));
+        AddText(detail, x, y + Scaled(2), 10.5f, kFaint, static_cast<float>(right - x), 3);
+    };
+    const auto split = [](u32 clicks, u32 keys) { return "クリック " + Grouped(clicks) + "　キー " + Grouped(keys); };
+
+    // 完成した絵の画素は FinishedPixels が数えるので、制作中のものだけを足す
+    const u32  painted = m_save.FinishedPixels(m_catalog) + (m_session.IsComplete() ? 0u : m_session.PaintedCount());
+    const auto days    = records.Recent(Today(), kDays);
+    line("作った絵", Grouped(static_cast<u32>(m_save.FinishedCount())) + "枚",
+         m_save.finished.empty() ? "" : Grouped(static_cast<u32>(m_save.finished.size())) + "点を収蔵（全" + Grouped(static_cast<u32>(m_catalog.Rows().size())) + "点）", Scaled(54));
+    line("塗った画素", Grouped(painted), "", Scaled(78));
+    line("押した回数", Grouped(records.clicks + records.keys), split(records.clicks, records.keys), Scaled(102));
+    line("今日", Grouped(days.back().Total()), split(days.back().clicks, days.back().keys), Scaled(126));
+
+    // 最近の日ごとの回数。いちばん多い日を上端に揃える
+    const int bottom = Scaled(206), tall = Scaled(44), step = Scaled(17), wide = Scaled(9);
+    u32       most = 1;
+    for(const DayCount& day : days) most = std::max(most, day.Total());
+    label("最近14日", bottom - Scaled(15));
+    for(int i = 0; i < kDays; ++i) {
+        const u32 total = days[static_cast<std::size_t>(i)].Total();
+        if(total > 0) {
+            const int height = std::max(Scaled(2), static_cast<int>(static_cast<float>(tall) * static_cast<float>(total) / static_cast<float>(most)));
+            AddBar(value + step * i, bottom - height, wide, height, i == kDays - 1 ? kInk : kOnWall);
+        }
+    }
+    const int end = value + step * (kDays - 1) + wide;
+    AddBar(value, bottom, end - value, std::max(1, Scaled(1)), kFaint);
+    AddText(ShortDate(days.front().date), value, bottom + Scaled(5), 9.5f, kFaint, 0, 3);
+    AddText("今日", end - Scaled(9.5f) * 2, bottom + Scaled(5), 9.5f, kFaint, 0, 3);
+    if(!records.since.empty() && records.since > days.front().date)
+        AddText(ShortDate(records.since) + "から記録", value + step * 4, bottom + Scaled(5), 9.5f, kFaint, 0, 3);
+
+    int y = Scaled(242);
+    label("最近の作品", y);
+    if(latest.empty())
+        AddText("まだありません", value, y + Scaled(1), 11, kFaint, 0, 3);
+    for(const FinishedPainting* f : latest) {
+        const Painting* painting = m_catalog.Find(f->id);
+        if(!painting)
+            continue;
+        const std::string date   = ShortDate(f->lastDate.empty() ? f->firstDate : f->lastDate) + (f->count > 1 ? "　" + std::to_string(f->count) + "枚" : "");
+        const int         length = static_cast<int>(std::ceil(TextLayout::Width(date) * static_cast<float>(Scaled(10))));
+        AddText(date, right - length, y + Scaled(2), 10, kFaint, 0, 3);
+        // 長い題は、縮めずに途中で切る
+        const float       room  = static_cast<float>(right - length - Scaled(12) - value) / static_cast<float>(Scaled(11.5f));
+        const auto        lines = TextLayout::Wrap(painting->title, room - 1.0f);
+        const std::string title = TextLayout::Width(painting->title) <= room || lines.empty() ? painting->title : lines.front() + "…";
+        AddText(title, value, y, 11.5f, kInk, 0, 4);
+        // 押すと、画廊のその絵のある部屋へ
+        m_spots.push_back({value, y - Scaled(3), right - value, Scaled(22), [this, id = f->id] {
+                               m_query     = {};
+                               m_findId    = id;
+                               m_requested = View::Wall;
+                           }});
+        y += Scaled(22);
+    }
 }
 
 Tsukino::Renderer::TextureHandle AtelierScene::AddImage(const PixelImage& image, int x, int y, int pixelSize, int order) {

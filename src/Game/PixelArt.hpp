@@ -42,6 +42,9 @@ namespace PixelArt {
     // 額縁だけを描いた画像。内側は張ったばかりの画布。大きさは絵 + 太さ × 2
     PixelImage FramedCanvas(u32 paintingWidth, u32 paintingHeight, const std::string& frame);
 
+    // 額縁の下に付ける木の札。額縁と同じ木で作る
+    PixelImage Plate(u32 width, u32 height, const std::string& frame);
+
     // 漆喰の壁。下端の floorRows 行は幅木
     PixelImage Plaster(u32 width, u32 height, u32 floorRows);
 

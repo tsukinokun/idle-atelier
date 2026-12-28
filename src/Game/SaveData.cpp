@@ -23,13 +23,37 @@ const FinishedPainting* SaveData::Find(const std::string& id) const {
 }
 
 void SaveData::AddFinished(const std::string& id, const std::string& date) {
-    for(FinishedPainting& f : finished) {
-        if(f.id == id) {
-            ++f.count;
-            return;
-        }
+    const int turn  = FinishedCount() + 1;
+    auto      found = std::find_if(finished.begin(), finished.end(), [&](const FinishedPainting& f) { return f.id == id; });
+    if(found == finished.end())
+        found = finished.insert(finished.end(), {id, 0, date});
+    ++found->count;
+    found->lastDate = date;
+    found->lastTurn = turn;
+}
+
+int SaveData::FinishedCount() const {
+    int count = 0;
+    for(const FinishedPainting& f : finished) count += f.count;
+    return count;
+}
+
+std::vector<const FinishedPainting*> SaveData::Latest(std::size_t count) const {
+    std::vector<const FinishedPainting*> latest;
+    for(auto f = finished.rbegin(); f != finished.rend(); ++f) latest.push_back(&*f);
+    // 何枚目かが残っていない古い記録は、初めて完成した順のまま後ろに続ける
+    std::stable_sort(latest.begin(), latest.end(), [](const auto* a, const auto* b) { return a->lastTurn > b->lastTurn; });
+    latest.resize(std::min(latest.size(), count));
+    return latest;
+}
+
+u32 SaveData::FinishedPixels(const PaintingCatalog& catalog) const {
+    u32 pixels = 0;
+    for(const FinishedPainting& f : finished) {
+        if(const Painting* painting = catalog.Find(f.id))
+            pixels += static_cast<u32>(painting->columns * painting->rows * f.count);
     }
-    finished.push_back({id, 1, date});
+    return pixels;
 }
 
 SaveData SaveFile::Load() const {

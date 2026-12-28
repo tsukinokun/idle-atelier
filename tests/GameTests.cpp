@@ -111,6 +111,83 @@ TEST(SaveRoundTrip) {
     CHECK(loaded.Find("pearl") != nullptr);
 }
 
+TEST(PressesAreCountedByKindAndDay) {
+    Records records;
+    records.Add(Press::Click, "2026-12-31");
+    records.Add(Press::Key, "2026-12-31");
+    records.Add(Press::Key, "2027-01-02");
+    CHECK(records.clicks == 1 && records.keys == 2);
+    CHECK(records.since == "2026-12-31");
+
+    const auto recent = records.Recent("2027-01-02", 4);    // 年をまたぎ、押さなかった日も並ぶ
+    CHECK(recent.size() == 4);
+    CHECK(recent[0].date == "2026-12-30" && recent[0].Total() == 0);
+    CHECK(recent[1].clicks == 1 && recent[1].keys == 1);
+    CHECK(recent[2].date == "2027-01-01" && recent[2].Total() == 0);
+    CHECK(recent[3].clicks == 0 && recent[3].keys == 1);
+
+    records.Add(Press::Click, "2026-12-31");    // 時計が戻っても、その日に足す
+    CHECK(records.days.size() == 2 && records.days[0].clicks == 2);
+}
+
+TEST(OldDaysAreDroppedButTheTotalStays) {
+    Records records;
+    char    date[16];
+    int     added = 0;
+    for(int year = 2026; year < 2028; ++year) {
+        for(int month = 1; month <= 12; ++month) {
+            for(int day = 1; day <= 28; ++day, ++added) {
+                std::snprintf(date, sizeof(date), "%04d-%02d-%02d", year, month, day);
+                records.Add(Press::Click, date);
+            }
+        }
+    }
+    CHECK(records.clicks == static_cast<u32>(added));
+    CHECK(records.days.size() == 366);
+    CHECK(records.days.back().date == "2027-12-28");
+    CHECK(records.since == "2026-01-01");
+}
+
+TEST(SettingsAndRecordsAreKept) {
+    TemporarySave temporary;
+    SaveFile      file(temporary.path);
+    SaveData      data;
+    data.settings.paintBy = PaintBy::Key;
+    data.settings.size    = 2;
+    data.settings.drops   = false;
+    data.records.Add(Press::Key, "2026-12-28");
+    CHECK(file.Save(data));
+
+    SaveData loaded = file.Load();
+    CHECK(loaded.settings.paintBy == PaintBy::Key && loaded.settings.size == 2 && !loaded.settings.drops);
+    CHECK(loaded.settings.Accepts(Press::Key) && !loaded.settings.Accepts(Press::Click));
+    loaded.records.Add(Press::Key, "2026-12-28");
+    CHECK(loaded.records.keys == 2 && loaded.records.days.size() == 1);
+}
+
+TEST(SavesFromBeforeRecordsStillLoad) {
+    TemporarySave temporary;
+    temporary.Overwrite(R"({"atelier": {"currentId": "wave", "progress": "0f3", "finished": [
+        {"id": "wave", "count": 2, "firstDate": "2026-12-27"}, {"id": "pearl", "count": 1, "firstDate": "2026-12-28"}],
+        "hasPosition": true, "x": 12, "y": 34, "topmost": false}})");
+    SaveData data = SaveFile(temporary.path).Load();
+    CHECK(data.currentId == "wave" && data.progress == "0f3" && data.x == 12 && data.y == 34 && !data.topmost);
+    CHECK(data.FinishedCount() == 3);
+    CHECK(data.settings.paintBy == PaintBy::Both && data.settings.size == 1 && data.settings.drops);
+    CHECK(data.records.clicks == 0 && data.records.since.empty());
+
+    CHECK(data.Latest(5).front()->id == "pearl");
+    data.AddFinished("wave", "2026-12-29");    // 描き直した絵が先頭へ来る
+    CHECK(data.Latest(5).front()->id == "wave" && data.Latest(1).size() == 1);
+    CHECK(data.Find("wave")->firstDate == "2026-12-27" && data.Find("wave")->lastDate == "2026-12-29");
+
+    PaintingCatalog catalog;
+    CHECK(catalog.Load("Assets/Data/Paintings.json", "paintings"));
+    const Painting *wave = catalog.Find("wave"), *pearl = catalog.Find("pearl");
+    CHECK(wave && pearl);
+    CHECK(data.FinishedPixels(catalog) == static_cast<u32>(wave->columns * wave->rows * 3 + pearl->columns * pearl->rows));
+}
+
 TEST(BrokenSaveFallsBackToThePreviousOne) {
     TemporarySave temporary;
     SaveFile      file(temporary.path);

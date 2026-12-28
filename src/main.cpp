@@ -31,6 +31,7 @@ namespace {
         int         clicks = 0;    // 起動した直後に、この回数だけ塗る
         float       autoPress = 0.0f;    // 1秒にこの回数だけ、押されたことにする
         int         room   = 0;    // 起動した直後に、この部屋の壁を開く
+        std::string view;    // 起動した直後に、この画面を開く（records / settings）
         std::string saveDir;    // 保存先を変える（普段の進み具合を汚さない）
     };
 
@@ -47,6 +48,8 @@ namespace {
                 options.autoPress = static_cast<float>(std::atof(value("--auto=").c_str()));
             else if(argument.starts_with("--save-dir="))
                 options.saveDir = value("--save-dir=") + "/";
+            else if(argument.starts_with("--view="))
+                options.view = value("--view=");
             else if(argument.starts_with("--room="))
                 options.room = std::atoi(value("--room=").c_str());
         }
@@ -93,21 +96,28 @@ int main(int argc, char* argv[]) {
         api.Render();
     }
 
-    for(int i = 0; i < options.clicks; ++i) scene.OnPressAnywhere();
+    for(int i = 0; i < options.clicks; ++i) scene.OnPressAnywhere(Press::Click);
     if(options.room > 0)
         scene.OpenRoom(options.room);
+    if(options.view == "records")
+        scene.OpenRecords();
+    if(options.view == "settings")
+        scene.OpenSettings();
     window.SetGlobalMouseCallback([&scene](Tsukino::Input::KeyCode button, bool pressed) {
         if(button == Tsukino::Input::KeyCode::LButton && pressed)
-            scene.OnPressAnywhere();
+            scene.OnPressAnywhere(Press::Click);
     });
 
     // キーは押された回数だけを数える。どのキーかはエンジンからも渡されない
-    window.SetGlobalKeyPressCallback([&scene] { scene.OnPressAnywhere(); });
+    window.SetGlobalKeyPressCallback([&scene] { scene.OnPressAnywhere(Press::Key); });
 
     TrayMenu tray;
     tray.onGallery = [&scene] { scene.OpenWall(); };
+    tray.onRecords  = [&scene] { scene.OpenRecords(); };
+    tray.onSettings = [&scene] { scene.OpenSettings(); };
     tray.onTopmost = [&scene](bool topmost) { scene.SetTopmost(topmost); };
     tray.onQuit    = [&window] { window.RequestClose(); };
+    scene.onTopmostChanged = [&tray](bool topmost) { tray.SetTopmost(topmost); };
     tray.Create(PixelArt::FramedCanvas(10, 10, "oak"), scene.IsTopmost());
 
     float presses = 0.0f;    // --auto の端数
@@ -117,7 +127,7 @@ int main(int argc, char* argv[]) {
         const float deltaTime = std::min(std::chrono::duration<float>(now - last).count(), 1.0f / 15.0f);
         last                  = now;
 
-        for(presses += options.autoPress * deltaTime; presses >= 1.0f; presses -= 1.0f) scene.OnPressAnywhere();
+        for(presses += options.autoPress * deltaTime; presses >= 1.0f; presses -= 1.0f) scene.OnPressAnywhere(Press::Click);
 
         const bool changed = scene.Tick(deltaTime);
         if(scene.TakeBoundsChanged() && !api.ProcessMessages())
@@ -135,6 +145,7 @@ int main(int argc, char* argv[]) {
 
     window.SetGlobalMouseCallback(nullptr);
     window.SetGlobalKeyPressCallback(nullptr);
+    scene.onTopmostChanged = nullptr;
     scene.Save();
     ReleaseMutex(mutex);
     CloseHandle(mutex);

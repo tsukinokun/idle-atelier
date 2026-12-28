@@ -10,6 +10,8 @@ struct SDL_TrayEntry;
 class TrayMenu {
 public:
     std::function<void()>     onGallery;
+    std::function<void()>     onRecords;
+    std::function<void()>     onSettings;
     std::function<void(bool)> onTopmost;
     std::function<void()>     onQuit;
 
@@ -19,6 +21,9 @@ public:
     TrayMenu& operator=(const TrayMenu&) = delete;
 
     bool Create(const PixelImage& icon, bool topmost);
+
+    // 設定の画面で変えたとき、メニューの印を揃える
+    void SetTopmost(bool topmost);
 
 private:
     SDL_Tray*      m_tray    = nullptr;
