@@ -123,6 +123,8 @@ private:
     void BuildWall();
     void BuildIndex();
     void AddHeader();
+    // 画廊から、いつもの額縁へ戻る文字。right を渡すと、中央ではなくそこへ右端を揃える
+    void AddHomeLink(int y, const hlslpp::float4& color, int right = 0);
     // 押せる文字。y は文字の上端で、押せる範囲は少し広い
     void AddLink(const std::string& text, int x, int y, float size, const hlslpp::float4& color, float maxWidth, std::function<void()> action);
     void OpenIndex(Tab tab);

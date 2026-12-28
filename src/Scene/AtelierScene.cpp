@@ -728,6 +728,7 @@ void AtelierScene::BuildWall() {
     };
     AddText("第" + std::to_string(m_room) + "室 / " + std::to_string(m_rooms) + "　　収蔵 " + count(Holding::Finished) + " / " + count(Holding::All) + " 点",
             14 * pixel, textY, 13, kOnFloor, 0, 3);
+    AddHomeLink(textY, kOnFloor);
     const int right = (kWallWidth - 14) * pixel;
     if(m_room < m_rooms)
         AddLink("次の部屋", right - Scaled(52), textY, 13, kOnFloor, 0, [this] { OpenRoom(m_room + 1); });
@@ -792,6 +793,13 @@ void AtelierScene::AddHeader() {
             Show(m_view);
         });
     }
+}
+
+void AtelierScene::AddHomeLink(int y, const hlslpp::float4& color, int right) {
+    const std::string text  = m_session.IsComplete() ? "描き上げた絵に戻る" : "制作中の絵に戻る";
+    const int         width = static_cast<int>(std::ceil(TextLayout::Width(text) * static_cast<float>(Scaled(13))));
+    const int         x     = right > 0 ? right - width : (GetEngineContext(m_scene).window->GetBounds().width - width) / 2;
+    AddLink(text, x, y, 13, color, 0, [this] { m_requested = Home(); });
 }
 
 void AtelierScene::OpenIndex(Tab tab) {
@@ -881,6 +889,7 @@ void AtelierScene::BuildIndex() {
     }
 
     const int textY = floor + (kFloorRows * pixel - Scaled(13)) / 2 - Scaled(2);
+    AddHomeLink(textY, kOnFloor);
     if(isFacet) {
         int x = left;
         for(std::size_t i = 0; i < kIndexOrderNames.size(); ++i) {
@@ -966,6 +975,10 @@ void AtelierScene::BuildDetail() {
     const int captionX = x + width + gap;
     const int captionY = std::min(y + height, bounds.height - gap) - caption.height;
     AddCaption(*painting, caption, captionX, captionY);
+
+    const int right = bounds.width * (kWallWidth - 14) / kWallWidth;
+    AddHomeLink(Scaled(16), kOnWall, right);
+    AddLink("画廊に戻る", right - Scaled(13) * 14, Scaled(16), 13, kOnWall, 0, [this] { m_requested = View::Wall; });
 
     // 札の上に、同じ作家・同じ流派の絵へ行く文字
     int        linkY = captionY - Scaled(26);

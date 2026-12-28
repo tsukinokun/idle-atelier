@@ -20,6 +20,7 @@ project "IdleAtelier"
 
     tsukino_link()
     tsukino_release_payload()
+    tsukino_icon("Assets/Icon/App.ico")
 
     filter "configurations:Release"
         postbuildcommands(tsukino_mirror_commands("Assets", "Assets"))

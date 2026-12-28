@@ -6,6 +6,7 @@
 #include <Tsukino/Core/Log.hpp>
 #include <Tsukino/Core/Window.hpp>
 #include <Tsukino/Core/WindowsLean.hpp>
+#include <Tsukino/Engine/Asset/Texture/ImageFile.hpp>
 #include <Tsukino/EngineIntegration/EngineAPI.hpp>
 #include <Tsukino/EngineIntegration/EngineContext.hpp>
 #include <Tsukino/EngineIntegration/EngineIntegration.hpp>
@@ -54,6 +55,18 @@ namespace {
                 options.room = std::atoi(value("--room=").c_str());
         }
         return options;
+    }
+
+    // 通知領域のアイコン。拡大率に合わせて描き分けたものから、縮めずに済む大きさを選ぶ
+    PixelImage TrayIcon() {
+        const int needed = GetSystemMetrics(SM_CXSMICON);
+        const int size   = needed <= 16 ? 16 : needed <= 20 ? 20 : needed <= 24 ? 24 : 32;
+        Tsukino::Asset::ImagePixels pixels;
+        if(!Tsukino::Asset::LoadImagePixels(Tsukino::Core::Path("Assets/Icon/Tray" + std::to_string(size) + ".png"), pixels))
+            return PixelArt::FramedCanvas(10, 10, "oak");
+        PixelImage image(pixels.width, pixels.height);
+        image.pixels = std::move(pixels.pixels);
+        return image;
     }
 }    // namespace
 
@@ -118,7 +131,7 @@ int main(int argc, char* argv[]) {
     tray.onTopmost = [&scene](bool topmost) { scene.SetTopmost(topmost); };
     tray.onQuit    = [&window] { window.RequestClose(); };
     scene.onTopmostChanged = [&tray](bool topmost) { tray.SetTopmost(topmost); };
-    tray.Create(PixelArt::FramedCanvas(10, 10, "oak"), scene.IsTopmost());
+    tray.Create(TrayIcon(), scene.IsTopmost());
 
     float presses = 0.0f;    // --auto の端数
     auto  last    = std::chrono::steady_clock::now();
