@@ -116,8 +116,10 @@ int main(int argc, char* argv[]) {
         scene.OpenRecords();
     if(options.view == "settings")
         scene.OpenSettings();
+    // 左ボタンとホイールの押し込みを数える
     window.SetGlobalMouseCallback([&scene](Tsukino::Input::KeyCode button, bool pressed) {
-        if(button == Tsukino::Input::KeyCode::LButton && pressed)
+        using Tsukino::Input::KeyCode;
+        if(pressed && (button == KeyCode::LButton || button == KeyCode::MButton))
             scene.OnPressAnywhere(Press::Click);
     });
 
