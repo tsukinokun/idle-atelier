@@ -90,10 +90,11 @@ private:
         std::array<Tsukino::ECS::Entity, 3> specks{};    // 飛び散ったしぶき
     };
 
-    // 作品の札。解説の行数で高さが変わる
+    // 作品の札。題と解説の行数で高さが変わる
     struct Caption {
         int                      width  = 0;
         int                      height = 0;
+        std::vector<std::string> title;
         std::vector<std::string> note;
     };
 

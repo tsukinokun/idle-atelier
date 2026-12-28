@@ -56,7 +56,8 @@ namespace {
     constexpr float kHungSide    = 240.0f;    // 完成した絵の長辺。小品もここまで寄って見せる（拡大率100%でのピクセル）
 
     // 札の中の縦の位置（拡大率100%でのピクセル）
-    constexpr float kNoteTop   = 68.0f;
+    constexpr float kTitleLine = 19.0f;    // 題が2行以上のとき、下の行をずらす幅
+    constexpr float kNoteTop   = 68.0f;    // 題が1行のとき
     constexpr float kNoteLine  = 16.5f;
     constexpr float kNoteSize  = 10.5f;
 
@@ -817,14 +818,15 @@ void AtelierScene::BuildIndex() {
     m_pages                = std::max(1, (static_cast<int>(lines.size()) + perPage - 1) / perPage);
     m_page                 = std::clamp(m_page, 1, m_pages);
     for(int i = (m_page - 1) * perPage; i < std::min(static_cast<int>(lines.size()), m_page * perPage); ++i) {
-        const Line& line  = lines[static_cast<std::size_t>(i)];
-        const int   place = i - (m_page - 1) * perPage;
-        const int   x     = left + place / perLine * (width + gutter);
-        const int   y     = top + place % perLine * step;
-        const int   count = Scaled(line.count.empty() ? 0 : 52);
+        const Line& line   = lines[static_cast<std::size_t>(i)];
+        const int   place  = i - (m_page - 1) * perPage;
+        const int   x      = left + place / perLine * (width + gutter);
+        const int   y      = top + place % perLine * step;
+        const int   digits = static_cast<int>(std::ceil(TextLayout::Width(line.count) * static_cast<float>(Scaled(11))));
+        const int   count  = line.count.empty() ? 0 : std::max(Scaled(52), digits + Scaled(8));
         AddText(line.text, x, y, 13, line.faint ? kOnWall : kInk, static_cast<float>(width - count), 3);
         if(!line.count.empty())
-            AddText(line.count, x + width - static_cast<int>(TextLayout::Width(line.count) * static_cast<float>(Scaled(11))), y + Scaled(2), 11, kOnWall, 0, 3);
+            AddText(line.count, x + width - digits, y + Scaled(2), 11, kOnWall, 0, 3);
         if(line.chosen) {
             m_entities.push_back(CreateUIPanel(m_scene, hlslpp::float2(static_cast<float>(x - Scaled(8)), static_cast<float>(y + Scaled(2))),
                                                hlslpp::float2(static_cast<float>(Scaled(2)), static_cast<float>(Scaled(14))), kInk, entt::null, 3));
@@ -974,14 +976,15 @@ void AtelierScene::AddText(const std::string& text, int x, int y, float size, co
 }
 
 AtelierScene::Caption AtelierScene::LayoutCaption(const Painting& painting, float minimumWidth) const {
-    // 長い作品名や作者名は、字を縮めずに札を広げる
+    // 長い作品名や作者名は、字を縮めずに札を広げる。それでも入らない作品名は折り返す
     const float text  = std::max(TextLayout::Width(painting.title) * 14.0f, TextLayout::Width(Credit(painting)) * 11.0f);
     const float width = std::clamp(text + kCaptionPadding * 2.0f + 4.0f, minimumWidth, 300.0f);
 
     Caption caption;
+    caption.title  = TextLayout::Wrap(painting.title, (width - kCaptionPadding * 2.0f) / 14.0f);
     caption.note   = TextLayout::Wrap(painting.note, (width - kCaptionPadding * 2.0f) / kNoteSize);
     caption.width  = Scaled(width);
-    caption.height = Scaled(kNoteTop + kNoteLine * static_cast<float>(caption.note.size()) + (m_save.Find(painting.id) ? 34.0f : 12.0f));
+    caption.height = Scaled(kNoteTop + kTitleLine * static_cast<float>(caption.title.size() - 1) + kNoteLine * static_cast<float>(caption.note.size()) + (m_save.Find(painting.id) ? 34.0f : 12.0f));
     return caption;
 }
 
@@ -995,10 +998,12 @@ void AtelierScene::AddCaption(const Painting& painting, const Caption& caption, 
                                        kPaper,
                                        entt::null,
                                        3));
-    AddText(painting.title, x + padding, y + Scaled(8), 14, kInk, inner, 4);
-    AddText(Credit(painting), x + padding, y + Scaled(29), 11, kInk, inner, 4);
-    AddText(painting.collection, x + padding, y + Scaled(45), 10, kFaint, inner, 4);
-    float line = kNoteTop;
+    for(std::size_t i = 0; i < caption.title.size(); ++i)
+        AddText(caption.title[i], x + padding, y + Scaled(8.0f + kTitleLine * static_cast<float>(i)), 14, kInk, inner, 4);
+    const float shift = kTitleLine * static_cast<float>(caption.title.size() - 1);
+    AddText(Credit(painting), x + padding, y + Scaled(29.0f + shift), 11, kInk, inner, 4);
+    AddText(painting.collection, x + padding, y + Scaled(45.0f + shift), 10, kFaint, inner, 4);
+    float line = kNoteTop + shift;
     for(const std::string& text : caption.note) {
         AddText(text, x + padding, y + Scaled(line), kNoteSize, kInk, inner, 4);
         line += kNoteLine;
