@@ -95,6 +95,13 @@ TEST(SaveRoundTrip) {
     data.AddFinished("pearl", "2026-01-02");
     CHECK(file.Save(data));
 
+    // 起動し直しても、同じ絵の回数は続きから数える
+    SaveData again = file.Load();
+    again.AddFinished("pearl", "2026-01-05");
+    CHECK(file.Save(again));
+    CHECK(file.Load().Find("pearl")->count == 2);
+    CHECK(file.Load().Find("pearl")->firstDate == "2026-01-02");
+
     const SaveData loaded = file.Load();
     CHECK(loaded.currentId == "wave");
     CHECK(loaded.progress == "0f3");
